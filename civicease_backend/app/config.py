@@ -5,6 +5,12 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 _DEV_SECRET = "dev-only-change-me"
 
 
@@ -48,6 +54,8 @@ class Settings:
     local_ocr: bool
     require_local_redaction: bool
     use_pgvector: bool
+    elasticsearch_url: str
+    elasticsearch_index: str
     allowed_portal_domains: tuple
     portal_base_url: str
     use_playwright: bool
@@ -107,6 +115,8 @@ def get_settings() -> Settings:
         local_ocr=_bool("LOCAL_OCR", "false"),
         require_local_redaction=_bool("REQUIRE_LOCAL_REDACTION", "false"),
         use_pgvector=_bool("USE_PGVECTOR", "false"),
+        elasticsearch_url=os.getenv("ELASTICSEARCH_URL", ""),
+        elasticsearch_index=os.getenv("ELASTICSEARCH_INDEX", "civicease_schemes"),
         allowed_portal_domains=_list("ALLOWED_PORTAL_DOMAINS", "localhost,127.0.0.1"),
         portal_base_url=os.getenv("PORTAL_BASE_URL", ""),
         use_playwright=_bool("USE_PLAYWRIGHT", "false"),

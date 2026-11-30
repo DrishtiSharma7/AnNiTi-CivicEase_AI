@@ -9,11 +9,13 @@ NO = {"no", "n", "nahi", "nahin", "नहीं", "नही", "false"}
 SKIP = {"skip", "pass", "छोड़ें", "छोड़", "पता नहीं"}
 SYNONYMS = {
     "FARMER": ["farmer", "kisan", "किसान", "खेती"], "STUDENT": ["student", "छात्र", "छात्रा", "विद्यार्थी"],
-    "DAILY_WAGE": ["daily wage", "labour", "labor", "मजदूर", "दिहाड़ी"], "SELF_EMPLOYED": ["self employed", "self-employed", "business", "दुकान", "व्यापार"],
-    "SALARIED": ["salaried", "job", "नौकरी"], "HOMEMAKER": ["homemaker", "housewife", "गृहिणी"],
+    "DAILY_WAGE": ["daily wage", "labour", "labor", "mazdoor", "majdoor", "मजदूर", "दिहाड़ी"],
+    "SELF_EMPLOYED": ["self employed", "self-employed", "business", "small shop", "shop", "vendor", "दुकान", "व्यापार"],
+    "SALARIED": ["salaried", "job", "nokri", "naukri", "नौकरी"], "HOMEMAKER": ["homemaker", "housewife", "गृहिणी"],
     "UNEMPLOYED": ["unemployed", "बेरोजगार"], "OTHER": ["other", "अन्य"],
-    "FEMALE": ["female", "woman", "महिला", "स्त्री"], "MALE": ["male", "man", "पुरुष"],
-    "GENERAL": ["general", "सामान्य"], "OBC": ["obc"], "SC": ["sc"], "ST": ["st"], "EWS": ["ews"],
+    "FEMALE": ["female", "woman", "aurat", "mahila", "महिला", "स्त्री", "औरत"], "MALE": ["male", "man", "purush", "पुरुष", "आदमी"],
+    "GENERAL": ["general", "सामान्य"], "OBC": ["obc", "other backward class"], "SC": ["sc", "scheduled caste", "अनुसूचित जाति"],
+    "ST": ["st", "scheduled tribe", "अनुसूचित जनजाति"], "EWS": ["ews", "economically weaker"],
 }
 
 QUESTIONS = [
@@ -42,12 +44,26 @@ QUESTIONS = [
 _BY_FIELD = {q["field"]: q for q in QUESTIONS}
 
 
+_FRACTIONS = {"ढाई": 2.5, "डेढ़": 1.5, "सवा": 1.25, "पौने": 0.75}
+_HI_NUMS = {"बासठ": 62, "साठ": 60, "पचास": 50, "चालीस": 40, "तीस": 30, "बीस": 20, "पच्चीस": 25, "पैंतीस": 35, "पैंतालीस": 45, "पचपन": 55, "पैंसठ": 65, "सत्तर": 70, "अस्सी": 80, "नब्बे": 90}
+
+
+def _word_number(t: str) -> Optional[float]:
+    for w, val in _FRACTIONS.items():
+        if w in t:
+            return val
+    for w, val in _HI_NUMS.items():
+        if w in t:
+            return float(val)
+    return None
+
+
 def parse_number(text: str) -> float:
     t = text.translate(DEVANAGARI).lower().replace(",", "").replace("₹", "").replace("rs.", "").replace("rs", "")
     m = re.search(r"(\d+(?:\.\d+)?)", t)
-    if not m:
+    n = float(m.group(1)) if m else _word_number(t)
+    if n is None:
         raise ValueError("no number found")
-    n = float(m.group(1))
     if re.search(r"lakh|lac|लाख", t):
         n *= 100000
     elif re.search(r"\bk\b|thousand|हज़ार|हजार", t):

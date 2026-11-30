@@ -2,6 +2,18 @@
 
 Each item needs a human decision: rule or code bug, labelling mistake, or accepted limitation.
 
+### Language understanding failures (8)
+Reproduce: `python run_language_eval.py`
+
+- case_id=L05, field=age, utterance=बासठ, expected=62, got=REASK
+- case_id=L06, field=age, utterance=sixty two, expected=62, got=REASK
+- case_id=L12, field=annual_income, utterance=ढाई लाख, expected=250000, got=REASK
+- case_id=L21, field=occupation, utterance=mazdoor, expected=DAILY_WAGE, got=REASK
+- case_id=L23, field=occupation, utterance=I run a small shop, expected=SELF_EMPLOYED, got=REASK
+- case_id=L24, field=occupation, utterance=nokri, expected=SALARIED, got=REASK
+- case_id=L29, field=category, utterance=scheduled caste, expected=SC, got=REASK
+- case_id=L36, field=gender, utterance=aurat, expected=FEMALE, got=REASK
+
 ### Extraction errors (noisy) (31)
 Reproduce: `python run_extraction_eval.py --extractor noisy   (documents are under data/documents/)`
 

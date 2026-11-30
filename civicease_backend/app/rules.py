@@ -8,7 +8,7 @@ ALLOWED_FIELDS = {"age": "num", "annual_income": "num", "category": "str", "occu
                   "gender": "str", "land_holding_hectares": "num", "is_student": "bool"}
 OPS = {"<=", "<", ">=", ">", "==", "!=", "in"}
 DOC_TYPES = {"aadhaar", "income_certificate", "land_record", "caste_certificate", "marksheet", "ration_card"}
-OFFICIAL_SUFFIXES = ("gov.in", "nic.in")
+OFFICIAL_SUFFIXES = ("gov.in", "nic.in", "aicte-india.org", "ugc.ac.in", "highereduhry.ac.in", "wbmdfcscholarship.in")
 
 
 def is_official_url(url: str, extra_suffixes: tuple = ()) -> bool:
@@ -88,3 +88,76 @@ def mock_extract(text: str) -> dict:
     benefit = next((ln for ln in lines[1:] if re.search(r"benefit|assistance|pension|scholarship|support", ln, re.I)), (lines[1] if len(lines) > 1 else (lines[0] if lines else "")))
     return {"name": lines[0][:200] if lines else "", "benefit": benefit[:300], "state": "ALL", "deadline": None,
             "required_documents": list(dict.fromkeys(docs)), "criteria": criteria}
+
+
+_DOC_MAP = {
+    "aadhaar": "aadhaar",
+    "income": "income_certificate",
+    "caste": "caste_certificate",
+    "land": "land_record",
+    "marksheet": "marksheet",
+    "education": "marksheet",
+    "ration": "ration_card",
+}
+
+
+def normalize_extracted_rulepack(raw: dict) -> dict:
+    """Normalize either the legacy rule-pack JSON or the strict deterministic schema into backend format."""
+    if not isinstance(raw, dict):
+        return {}
+    if "criteria" in raw and "name" in raw:
+        return raw
+
+    name = raw.get("scheme_name") or raw.get("name") or ""
+    benefit = raw.get("plain_language_summary") or raw.get("benefit") or ""
+    state = raw.get("ministry_or_state") or raw.get("state") or "ALL"
+    if isinstance(state, str) and state.lower().startswith("central"):
+        state = "ALL"
+    deadline = raw.get("application_deadline") or raw.get("deadline")
+    if deadline in ("UNKNOWN", "", None):
+        deadline = None
+
+    er = raw.get("eligibility_rules") or {}
+    criteria = []
+    if isinstance(er, dict):
+        if isinstance(er.get("min_age"), (int, float)):
+            criteria.append({"id": "min_age", "label": f"Age {int(er['min_age'])} or above", "field": "age", "op": ">=", "value": int(er["min_age"])})
+        if isinstance(er.get("max_age"), (int, float)):
+            criteria.append({"id": "max_age", "label": f"Age {int(er['max_age'])} or below", "field": "age", "op": "<=", "value": int(er["max_age"])})
+        if isinstance(er.get("max_annual_family_income_inr"), (int, float)):
+            inc = int(er["max_annual_family_income_inr"])
+            criteria.append({"id": "income", "label": f"Annual income up to Rs {inc:,}", "field": "annual_income", "op": "<=", "value": inc})
+        cats = er.get("eligible_categories")
+        if isinstance(cats, list) and cats:
+            norm_cats = [str(c).upper() for c in cats if str(c).upper() != "UNKNOWN"]
+            if norm_cats:
+                criteria.append({"id": "category", "label": "Category: " + "/".join(norm_cats), "field": "category", "op": "in", "value": norm_cats})
+        gender = er.get("gender")
+        if isinstance(gender, str) and gender.upper() in ("FEMALE", "MALE", "OTHER"):
+            criteria.append({"id": "gender", "label": f"Gender: {gender.upper()}", "field": "gender", "op": "==", "value": gender.upper()})
+        if er.get("education_level") not in (None, "", "UNKNOWN"):
+            criteria.append({"id": "student", "label": f"Education: {er['education_level']}", "field": "is_student", "op": "==", "value": True})
+
+    docs = []
+    for item in raw.get("required_documents") or []:
+        if isinstance(item, str) and item in DOC_TYPES:
+            docs.append(item)
+        elif isinstance(item, dict):
+            dname = str(item.get("doc_name", "")).lower()
+            for k, v in _DOC_MAP.items():
+                if k in dname:
+                    docs.append(v)
+                    break
+
+    return {
+        "scheme_id": raw.get("scheme_id"),
+        "name": str(name)[:200],
+        "benefit": str(benefit)[:300],
+        "state": str(state)[:40].upper(),
+        "deadline": deadline,
+        "source_url": raw.get("source_url"),
+        "last_verified_date": raw.get("last_verified_date"),
+        "required_documents": list(dict.fromkeys(docs)) or ["aadhaar"],
+        "criteria": criteria,
+        "raw_rulepack": raw,
+    }

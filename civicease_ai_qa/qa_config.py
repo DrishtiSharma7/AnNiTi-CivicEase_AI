@@ -9,9 +9,8 @@ DATA = ROOT / "data"
 REPORTS = ROOT / "reports"
 BASELINES = ROOT / "baselines"
 
-# The toolkit tests the real backend code. Default: current parent or a sibling folder named civicease_backend.
-_default_backend = ROOT.parent if (ROOT.parent / "app").is_dir() else ROOT.parent / "civicease_backend"
-BACKEND = Path(os.getenv("CIVICEASE_BACKEND", _default_backend)).resolve()
+# The toolkit tests the real backend code. Default: a sibling folder named civicease_backend.
+BACKEND = Path(os.getenv("CIVICEASE_BACKEND", ROOT.parent / "civicease_backend")).resolve()
 if not (BACKEND / "app").is_dir():
     raise SystemExit(f"Backend not found at {BACKEND}. Set CIVICEASE_BACKEND=/path/to/civicease_backend")
 if str(BACKEND) not in sys.path:

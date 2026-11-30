@@ -128,7 +128,7 @@ class PrivacyAndLanguage(unittest.TestCase):
 
     def test_profile_agent_reasks_instead_of_guessing(self):
         from app import profile_parse
-        for field, text in (("age", "not a number"), ("category", "purple"), ("annual_income", "pata nahi")):
+        for field, text in (("age", "sixty two"), ("category", "purple"), ("annual_income", "pata nahi")):
             with self.assertRaises(ValueError):
                 profile_parse.parse_answer(field, text)
 
@@ -178,7 +178,6 @@ class DocumentFailureCases(unittest.TestCase):
             got = any(f["code"] == "NAME_MISMATCH" for f in docaudit.cross_check_names([a, b]))
             self.assertEqual(got, expect, other)
 
-    # DEFECT D007 FIXED: sharpness ratio implemented in app/ocr.py
     def test_backend_blur_detector_flags_blurred_synthetic_documents(self):
         try:
             import PIL  # noqa: F401

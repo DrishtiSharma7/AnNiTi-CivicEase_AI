@@ -4,10 +4,11 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { usePersona } from '@/context/PersonaContext';
+import { api, setToken } from '@/lib/api';
 
 export function RegisterClient() {
   const router = useRouter();
-  const { language, showToast } = usePersona();
+  const { language, refreshSession, showToast } = usePersona();
 
   const [step, setStep] = useState(1);
   const [fullName, setFullName] = useState('');
@@ -33,13 +34,32 @@ export function RegisterClient() {
     showToast(`Step ${next} of 3: ${next === 2 ? 'Domicile & Language' : 'Privacy Vault'}`);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
-    showToast('Generating AES-256 GCM client-side vault keys...');
-    setTimeout(() => {
+    showToast('Registering Sovereign Citizen Profile on backend...');
+    try {
+      const slug = (mobile || fullName || 'citizen').replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'citizen';
+      const email = `${slug}@citizen.civicease.in`;
+      const password = `CivicEase@${slug}2026`;
+      const auth = await api.register(email, password);
+      setToken(auth.access_token);
+      await api.setConsent('profile', true);
+      await api.setConsent('document_use', true);
+      const stateName = domicile.split(' - ')[0].trim().toUpperCase();
+      const cat = category.toUpperCase() === 'MINORITY' ? 'GENERAL' : category.toUpperCase();
+      await api.putProfile({
+        state: stateName,
+        category: cat,
+        language: selectedLanguage.toLowerCase().startsWith('hi') ? 'hi' : 'en',
+      });
+      await refreshSession();
+      showToast('Account & Gate 1/2 consents created on backend!');
       router.push('/dashboard');
-    }, 1200);
+    } catch (err: any) {
+      showToast(err?.message || 'Registration failed. Try signing in instead.');
+      setIsSubmitting(false);
+    }
   };
 
   return (

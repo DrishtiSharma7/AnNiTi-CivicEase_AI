@@ -10,7 +10,7 @@ from app.deps import current_user, get_db, has_consent, rate_limit, require_cons
 from app.errors import ApiError, ok
 from app.models import Profile, Scheme, User
 from app.schemas import ChatIn, ProfileAnswerIn
-from app.seed import PACKS
+from app.seed import PACKS, STATE_PORTALS
 from app.skills import load_skill
 
 router = APIRouter(dependencies=[Depends(rate_limit)], tags=["schemes", "agents"])
@@ -26,6 +26,14 @@ def _public(s: Scheme) -> dict:
 @router.get("/schemes/packs")
 def packs():
     return ok(PACKS)
+
+
+@router.get("/schemes/portals")
+def portals(state: Optional[str] = None):
+    if state:
+        s = state.strip().upper()
+        return ok([p for p in STATE_PORTALS if s in p["state"]])
+    return ok(STATE_PORTALS)
 
 
 @router.get("/schemes")

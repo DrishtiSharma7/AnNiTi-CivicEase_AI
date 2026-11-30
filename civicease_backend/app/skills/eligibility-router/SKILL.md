@@ -1,10 +1,26 @@
 ---
 name: eligibility-router
-description: Route a citizen profile to scheme rule packs and return a per-criterion verdict. Use whenever eligibility is requested.
+description: Route a citizen profile to a scheme's rule pack and return a per-criterion verdict with source and verification date. Use whenever eligibility is requested.
 ---
 # Eligibility router
-Inputs: citizen profile (age, income, category, occupation, state), scheme rule pack.
-Steps: 1) evaluate each criterion deterministically; 2) missing field => UNKNOWN and ask the citizen;
-3) overall = not_met if any not_met, unknown if any unknown, else likely_met.
-Output: criteria chips (met / unknown / not_met), source_url, last_verified, `preliminary_estimate: true`.
-Never let free-form model text override a rule verdict. Never promise acceptance.
+
+## Required inputs
+- `profile` fields the citizen consented to share (age, annual_income, category, occupation, state, gender, land_holding_hectares, is_student)
+- the scheme rule pack: criteria `{id, label, field, op, value}`, `source_url`, `last_verified`
+
+## Validation steps
+1. Evaluate each criterion deterministically with the operator in the rule pack. The model never decides a verdict.
+2. A missing, null or wrongly typed profile value makes that criterion `unknown`. Never default it to zero or false.
+3. Overall: `not_met` if any criterion is not met; otherwise `unknown` if any is unknown; otherwise `likely_met`.
+4. Attach `source_url` and `last_verified`. If the rule pack has not been verified by a human reviewer, say so on the card.
+
+## Output schema
+`{overall, criteria: [{id, label, status}], preliminary_estimate: true}` plus the scheme citation. See `schemas/eligibility.schema.json`.
+
+## Edge cases
+- Boundaries are inclusive for `<=` and `>=`: age 60 meets "age >= 60".
+- A failed criterion outweighs an unknown one: tell the citizen early that they do not qualify.
+- Several state-specific variants of a scheme: evaluate only the variant for the citizen's state; if the state is unknown the result is `unknown`.
+
+## When the result must be UNKNOWN
+Any required profile field is missing or malformed and no criterion has failed. Ask the citizen for the missing field and explain why it is needed. Always label the result a preliminary estimate; never promise acceptance.

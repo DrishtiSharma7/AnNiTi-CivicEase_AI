@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { api, ApiClientError, getToken, setToken } from '@/lib/api';
 
 export interface PersonaProfile {
   id: 'asha' | 'ramesh';
@@ -63,6 +64,13 @@ export const PERSONAS: Record<'asha' | 'ramesh', PersonaProfile> = {
   },
 };
 
+interface BackendUser {
+  id: string;
+  email: string;
+  role: string;
+  has_pin: boolean;
+}
+
 interface PersonaContextType {
   activePersona: PersonaProfile;
   personaId: 'asha' | 'ramesh';
@@ -72,8 +80,17 @@ interface PersonaContextType {
   isMobileSidebarOpen: boolean;
   toastMessage: string | null;
   savedSchemes: string[];
+  backendOnline: boolean;
+  isAuthenticated: boolean;
+  authUser: BackendUser | null;
+  consents: { profile: boolean; document_use: boolean };
+  backendProfile: Record<string, any> | null;
   setPersona: (id: 'asha' | 'ramesh') => void;
   togglePersona: () => void;
+  loginDemoPersona: (id: 'asha' | 'ramesh') => Promise<boolean>;
+  refreshSession: () => Promise<void>;
+  grantConsent: (kind: 'profile' | 'document_use', granted: boolean) => Promise<void>;
+  logout: () => void;
   setLanguage: (lang: 'en' | 'hi') => void;
   toggleLanguage: () => void;
   openAffidavit: () => void;
@@ -90,15 +107,147 @@ const PersonaContext = createContext<PersonaContextType | undefined>(undefined);
 
 export const PersonaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [personaId, setPersonaId] = useState<'asha' | 'ramesh'>('asha');
-  const [language, setLanguage] = useState<'en' | 'hi'>('en');
+  const [language, setLanguageState] = useState<'en' | 'hi'>('en');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('civicease_lang');
+      if (saved === 'hi' || saved === 'en') {
+        setLanguageState(saved);
+      }
+    }
+  }, []);
+
+  const setLanguage = (lang: 'en' | 'hi') => {
+    setLanguageState(lang);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('civicease_lang', lang);
+    }
+  };
   const [isAffidavitOpen, setIsAffidavitOpen] = useState(false);
   const [affidavitSubmitted, setAffidavitSubmitted] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [savedSchemes, setSavedSchemes] = useState<string[]>(['svanidhi']);
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [authUser, setAuthUser] = useState<BackendUser | null>(null);
+  const [consents, setConsents] = useState<{ profile: boolean; document_use: boolean }>({
+    profile: false,
+    document_use: false,
+  });
+  const [backendProfile, setBackendProfile] = useState<Record<string, any> | null>(null);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
+  };
+
+  const refreshSession = useCallback(async () => {
+    try {
+      await api.health();
+      setBackendOnline(true);
+    } catch {
+      setBackendOnline(false);
+      return;
+    }
+    if (!getToken()) {
+      setAuthUser(null);
+      setConsents({ profile: false, document_use: false });
+      setBackendProfile(null);
+      return;
+    }
+    try {
+      const me = await api.me();
+      setAuthUser(me);
+      const c = await api.getConsents();
+      setConsents(c);
+      if (c.profile) {
+        const p = await api.getProfile();
+        setBackendProfile(p);
+      } else {
+        setBackendProfile(null);
+      }
+    } catch {
+      setToken(null);
+      setAuthUser(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const grantConsent = async (kind: 'profile' | 'document_use', granted: boolean) => {
+    const res = await api.setConsent(kind, granted);
+    setConsents((prev) => ({ ...prev, [kind]: res.granted }));
+    if (!res.granted && kind === 'profile') {
+      setBackendProfile(null);
+    }
+    showToast(
+      res.granted
+        ? `Gate ${kind === 'profile' ? '1 (Profile)' : '2 (Document)'} consent granted.`
+        : `Consent revoked & data removed.`
+    );
+  };
+
+  const loginDemoPersona = async (id: 'asha' | 'ramesh'): Promise<boolean> => {
+    setPersonaId(id);
+    const email = `${id}@civicease.demo`;
+    const password = `CivicEase@${id}2026`;
+    try {
+      let authRes;
+      try {
+        authRes = await api.login(email, password);
+      } catch (err) {
+        if (err instanceof ApiClientError && (err.status === 401 || err.code === 'BAD_CREDENTIALS')) {
+          authRes = await api.register(email, password);
+        } else {
+          throw err;
+        }
+      }
+      setToken(authRes.access_token);
+      await api.setConsent('profile', true);
+      await api.setConsent('document_use', true);
+      const existing = await api.getProfile();
+      if (!existing || Object.keys(existing).length === 0) {
+        const demoProfile =
+          id === 'asha'
+            ? {
+                age: 34,
+                annual_income: 180000,
+                category: 'OBC',
+                occupation: 'SELF_EMPLOYED',
+                state: 'MAHARASHTRA',
+                gender: 'FEMALE',
+                is_student: false,
+                language,
+              }
+            : {
+                age: 62,
+                annual_income: 120000,
+                category: 'EWS',
+                occupation: 'DAILY_WAGE',
+                state: 'UTTAR PRADESH',
+                gender: 'MALE',
+                is_student: false,
+                language,
+              };
+        await api.putProfile(demoProfile);
+      }
+      await refreshSession();
+      showToast(`Connected to backend as ${PERSONAS[id].name} (${PERSONAS[id].status.toUpperCase()})`);
+      return true;
+    } catch (e: any) {
+      showToast(e?.message || 'Backend unavailable — running in local preview mode');
+      return false;
+    }
+  };
+
+  const logout = () => {
+    setToken(null);
+    setAuthUser(null);
+    setConsents({ profile: false, document_use: false });
+    setBackendProfile(null);
+    showToast('Signed out of Sovereign Vault');
   };
 
   useEffect(() => {
@@ -112,13 +261,11 @@ export const PersonaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const togglePersona = () => {
     const next = personaId === 'asha' ? 'ramesh' : 'asha';
-    setPersonaId(next);
-    showToast(`Switched Test Persona to ${PERSONAS[next].name} (${PERSONAS[next].status.toUpperCase()})`);
+    loginDemoPersona(next);
   };
 
   const handleSetPersona = (id: 'asha' | 'ramesh') => {
-    setPersonaId(id);
-    showToast(`Active Persona: ${PERSONAS[id].name}`);
+    loginDemoPersona(id);
   };
 
   const toggleLanguage = () => {
@@ -177,8 +324,17 @@ export const PersonaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isMobileSidebarOpen,
         toastMessage,
         savedSchemes,
+        backendOnline,
+        isAuthenticated: !!authUser,
+        authUser,
+        consents,
+        backendProfile,
         setPersona: handleSetPersona,
         togglePersona,
+        loginDemoPersona,
+        refreshSession,
+        grantConsent,
+        logout,
         setLanguage,
         toggleLanguage,
         openAffidavit,

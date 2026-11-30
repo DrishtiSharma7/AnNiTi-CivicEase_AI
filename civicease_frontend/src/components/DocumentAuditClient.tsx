@@ -1,17 +1,95 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { AppHeader } from '@/components/AppHeader';
 import { usePersona } from '@/context/PersonaContext';
+import { api, DocumentItem } from '@/lib/api';
 
 export function DocumentAuditClient() {
-  const { activePersona, personaId, togglePersona, openAffidavit, affidavitSubmitted, language, showToast } =
-    usePersona();
+  const {
+    activePersona,
+    personaId,
+    togglePersona,
+    isAuthenticated,
+    loginDemoPersona,
+    consents,
+    grantConsent,
+    openAffidavit,
+    affidavitSubmitted,
+    language,
+    showToast,
+  } = usePersona();
 
   const [zoomLevel, setZoomLevel] = useState(100);
   const [rotation, setRotation] = useState(0);
   const [showOcrBounds, setShowOcrBounds] = useState(true);
+  const [vaultDocs, setVaultDocs] = useState<DocumentItem[]>([]);
+  const [busyDoc, setBusyDoc] = useState(false);
+
+  const loadDocs = useCallback(async () => {
+    if (!isAuthenticated) {
+      setVaultDocs([]);
+      return;
+    }
+    try {
+      const list = await api.listDocuments();
+      setVaultDocs(list);
+    } catch {
+      setVaultDocs([]);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadDocs();
+  }, [loadDocs, personaId]);
+
+  const handleRealUpload = async (file: File) => {
+    setBusyDoc(true);
+    try {
+      if (!isAuthenticated) await loginDemoPersona(personaId);
+      if (!consents.document_use) await grantConsent('document_use', true);
+      const doc = await api.uploadDocument(file);
+      await api.auditDocument(doc.id);
+      await loadDocs();
+      showToast(`Encrypted (AES-256-GCM) & audited "${file.name}"!`);
+    } catch (err: any) {
+      showToast(err?.message || 'Upload or audit failed.');
+    } finally {
+      setBusyDoc(false);
+    }
+  };
+
+  const handleUploadDemoPair = async () => {
+    setBusyDoc(true);
+    try {
+      if (!isAuthenticated) await loginDemoPersona(personaId);
+      if (!consents.document_use) await grantConsent('document_use', true);
+      const prefix = personaId === 'asha' ? 'asha' : 'ramesh';
+      for (const kind of ['aadhaar', 'income']) {
+        const blob = new Blob([`%PDF-1.4\n% CivicEase synthetic ${prefix} ${kind}\n`], { type: 'application/pdf' });
+        const file = new File([blob], `${prefix}_${kind}.pdf`, { type: 'application/pdf' });
+        const doc = await api.uploadDocument(file);
+        await api.auditDocument(doc.id);
+      }
+      await loadDocs();
+      showToast(`Uploaded & audited ${prefix}_aadhaar.pdf and ${prefix}_income.pdf on backend!`);
+    } catch (err: any) {
+      showToast(err?.message || 'Demo upload failed.');
+    } finally {
+      setBusyDoc(false);
+    }
+  };
+
+  const handleAskHuman = async (docId: string) => {
+    try {
+      await api.askHumanReview(docId);
+      await loadDocs();
+      showToast('Flagged document for human reviewer queue.');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not flag document.');
+    }
+  };
 
   const handleZoomIn = () => setZoomLevel((prev) => Math.min(prev + 15, 150));
   const handleZoomOut = () => setZoomLevel((prev) => Math.max(prev - 15, 75));
@@ -59,7 +137,7 @@ export function DocumentAuditClient() {
 
               <div className="flex flex-wrap items-center gap-3 mt-1">
                 <h1 className="font-heading font-extrabold text-xl sm:text-2xl text-primary tracking-tight">
-                  AI Document Audit & Synthetic OCR Engine
+                  {language === 'hi' ? 'AI दस्तावेज़ ऑडिट और सिंथेटिक OCR इंजन' : 'AI Document Audit & Synthetic OCR Engine'}
                 </h1>
                 {activePersona.status === 'clean' && !affidavitSubmitted ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
@@ -133,6 +211,85 @@ export function DocumentAuditClient() {
               <span className="material-symbols-outlined text-base">swap_horiz</span>
               <span>Switch to {personaId === 'ramesh' ? 'Asha Sharma (Clean)' : 'Ramesh Kumar (Issues)'}</span>
             </button>
+          </div>
+
+          {/* Live Encrypted Document Vault & Audit (Step 4 & 5 · Gate 2) */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-surface-container-lowest border border-surface-container-high shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-heading font-bold text-sm text-primary flex items-center gap-2">
+                  <span className="material-symbols-outlined text-secondary text-lg">encrypted</span>
+                  Encrypted Document Vault (Gate 2 · SHA-256 + AES-256-GCM)
+                </h2>
+                <p className="text-[11px] text-on-surface-variant">
+                  Upload PDF/PNG/JPEG or run synthetic demo docs ({personaId}_aadhaar.pdf & {personaId}_income.pdf) through the backend Doc Auditor.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => grantConsent('document_use', !consents.document_use)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
+                    consents.document_use
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-amber-50 border-amber-300 text-amber-800'
+                  }`}
+                >
+                  {consents.document_use ? 'Gate 2: Consent Granted ✓' : 'Gate 2: Grant Doc Consent'}
+                </button>
+                <label className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer hover:opacity-90">
+                  <span>{busyDoc ? 'Uploading...' : 'Upload File'}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg"
+                    disabled={busyDoc}
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleRealUpload(f);
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={busyDoc}
+                  onClick={handleUploadDemoPair}
+                  className="px-3 py-1.5 rounded-lg bg-secondary text-white text-xs font-bold hover:opacity-90 disabled:opacity-50"
+                >
+                  Run {personaId === 'asha' ? 'Asha' : 'Ramesh'} Demo Docs
+                </button>
+              </div>
+            </div>
+
+            {vaultDocs.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {vaultDocs.map((d) => (
+                  <div key={d.id} className="p-3.5 rounded-xl bg-surface-container-low border border-surface-container-high space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-primary truncate">{d.filename}</span>
+                      <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-white border border-surface-container-high">
+                        {d.doc_type} · {d.quality || 'pending'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono text-outline truncate">
+                      SHA-256: {d.sha256.slice(0, 20)}... · ID: {d.id_masked || 'N/A'}
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[11px] font-semibold text-secondary">
+                        {d.audited ? `Audited (Conf: ${Math.round((d.confidence || 0) * 100)}%)` : 'Not audited'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAskHuman(d.id)}
+                        className="text-[11px] font-bold text-primary hover:underline"
+                      >
+                        {d.human_review ? 'Human Review Queued ✓' : 'Ask Human Review'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Main 2-Column Split Workspace (50% / 50%) */}

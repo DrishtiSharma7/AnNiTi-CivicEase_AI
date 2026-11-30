@@ -1,12 +1,44 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { AppHeader } from '@/components/AppHeader';
 import { usePersona } from '@/context/PersonaContext';
+import { api } from '@/lib/api';
 
 export function SettingsClient() {
-  const { activePersona, personaId, togglePersona, language, showToast } = usePersona();
+  const { activePersona, personaId, togglePersona, isAuthenticated, consents, grantConsent, logout, showToast } = usePersona();
+  const [auditResult, setAuditResult] = useState<string | null>(null);
+
+  const handleExportData = async () => {
+    if (!isAuthenticated) {
+      showToast('Connect backend session first to export your DPDP data.');
+      return;
+    }
+    try {
+      const data = await api.exportMe();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `civicease_export_${personaId}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('DPDP Right-of-Access export downloaded!');
+    } catch (err: any) {
+      showToast(err?.message || 'Export failed.');
+    }
+  };
+
+  const handleVerifyAudit = async () => {
+    try {
+      const res = await api.auditVerify();
+      setAuditResult(`Hash chain verified: ${res.count} events (${res.ok ? 'VALID' : 'TAMPERED'})`);
+      showToast(`Audit hash-chain verified (${res.count} events)!`);
+    } catch (err: any) {
+      showToast(err?.message || 'Audit verification failed.');
+    }
+  };
 
   return (
     <div className="min-h-screen bg-background text-on-surface flex">
@@ -80,12 +112,23 @@ export function SettingsClient() {
                   </div>
                 </div>
                 <button
-                  onClick={() => showToast('Regenerating 256-bit client-side keypair in browser enclave...')}
+                  onClick={handleExportData}
                   className="px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-surface-container-high text-xs font-bold text-primary hover:bg-surface-container self-start sm:self-auto"
                 >
-                  Rotate Key
+                  Export DPDP JSON
+                </button>
+                <button
+                  onClick={handleVerifyAudit}
+                  className="px-3 py-1.5 rounded-lg bg-secondary text-white text-xs font-bold hover:opacity-90 self-start sm:self-auto"
+                >
+                  Verify Hash Chain
                 </button>
               </div>
+              {auditResult && (
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono text-[11px]">
+                  {auditResult}
+                </div>
+              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3.5 bg-surface-container-low rounded-xl gap-3">
                 <div className="flex items-center gap-3">
