@@ -16,7 +16,7 @@ pytest -q                         # API flow tests (need the packages above)
 python tools/eval.py              # eligibility + document-audit agreement on the labelled cases
 ```
 Docker: `docker compose up --build` starts the API, PostgreSQL with pgvector, and the browser worker on an internal-only network.
-
+ 
 ## Layout
 | Path | What |
 |---|---|

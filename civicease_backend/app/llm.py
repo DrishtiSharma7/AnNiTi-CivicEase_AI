@@ -23,11 +23,41 @@ SCHEMA_HINT = (
     "(0-1 per field), confidence 0-1, quality (clear|blurry|cropped), warnings (list). Do not guess missing values."
 )
 RULES_PROMPT = (
-    "Extract eligibility rules from this official scheme text. Return ONLY JSON: {name, benefit, state, deadline "
-    "(YYYY-MM-DD or null), required_documents (subset of aadhaar, income_certificate, land_record, caste_certificate, "
-    "marksheet, ration_card), criteria: [{id, label, field, op, value}]} where field is one of age, annual_income, "
-    "category, occupation, state, gender, land_holding_hectares, is_student and op is one of <=, <, >=, >, ==, !=, in. "
-    "Use uppercase strings for categories. Include only rules stated in the text."
+    "You are a deterministic government scheme rule-extractor for CivicEase AI. Your job is to convert official Indian "
+    "government scheme and scholarship guidelines into a strict, machine-readable JSON rule pack.\n\n"
+    "### STRICT RULES:\n"
+    "1. Extract ONLY facts explicitly stated in the provided official source text.\n"
+    "2. If any rule, deadline, or document requirement is missing or ambiguous, set its value to \"UNKNOWN\". NEVER guess or extrapolate.\n"
+    "3. Include exact source URLs and section references for every rule so the Trust & Compliance Agent can verify citations.\n\n"
+    "### OUTPUT FORMAT (Strict JSON):\n"
+    "{\n"
+    "  \"scheme_id\": \"unique_slug_name\",\n"
+    "  \"scheme_name\": \"Official Name\",\n"
+    "  \"ministry_or_state\": \"Central / Specific State Name\",\n"
+    "  \"category\": \"Scholarship | Pension | Healthcare | Housing | Other\",\n"
+    "  \"is_active\": true,\n"
+    "  \"application_deadline\": \"YYYY-MM-DD or UNKNOWN\",\n"
+    "  \"source_url\": \"Exact official URL\",\n"
+    "  \"last_verified_date\": \"YYYY-MM-DD\",\n"
+    "  \"eligibility_rules\": {\n"
+    "    \"min_age\": null,\n"
+    "    \"max_age\": null,\n"
+    "    \"max_annual_family_income_inr\": null,\n"
+    "    \"eligible_categories\": [\"SC\", \"ST\", \"OBC\", \"Minority\", \"General\", \"EWS\"],\n"
+    "    \"domicile_state\": \"State name or All India\",\n"
+    "    \"gender\": \"All | Female | Male | Transgender\",\n"
+    "    \"education_level\": \"Specific requirement or null\"\n"
+    "  },\n"
+    "  \"required_documents\": [\n"
+    "    {\n"
+    "      \"doc_name\": \"e.g., Income Certificate\",\n"
+    "      \"mandatory\": true,\n"
+    "      \"validity_rules\": \"e.g., Issued within current financial year, or UNKNOWN\",\n"
+    "      \"matching_fields_required\": [\"Full Name\", \"Date of Birth\", \"Address\"]\n"
+    "    }\n"
+    "  ],\n"
+    "  \"plain_language_summary\": \"A 2-sentence simple explanation suitable for voice translation.\"\n"
+    "}"
 )
 
 
@@ -78,10 +108,11 @@ def _json(text: str):
     return json.loads(t)
 
 
-def _gen(model: str, parts: list, task: str, json_mode: bool = False) -> str:
-    body = {"contents": [{"parts": parts}]}
+def _gen(model: str, parts: list, task: str, json_mode: bool = False, max_tokens: int = 500) -> str:
+    cfg: dict = {"maxOutputTokens": max_tokens}
     if json_mode:
-        body["generationConfig"] = {"responseMimeType": "application/json"}
+        cfg["responseMimeType"] = "application/json"
+    body = {"contents": [{"parts": parts}], "generationConfig": cfg}
     return _text(_post(model, "generateContent", body, task))
 
 
@@ -146,7 +177,8 @@ def extract_rules(text: str) -> dict:
         return rules.mock_extract(text)
     telemetry.emit("model_routing", model=s.model_flash, task="rule_extraction", mock=False)
     try:
-        return _json(_gen(s.model_flash, [{"text": RULES_PROMPT + "\n\nTEXT:\n" + text}], "rule_extraction", True))
+        raw = _json(_gen(s.model_flash, [{"text": RULES_PROMPT + "\n\n### SOURCE TEXT TO PARSE:\n" + text}], "rule_extraction", True))
+        return rules.normalize_extracted_rulepack(raw)
     except (LLMUnavailable, ValueError, KeyError, IndexError):
         raise LLMUnavailable("rule_extraction")
 
@@ -169,6 +201,83 @@ def explain(scheme_name: str, met: int, unknown: int, not_met: int, language: st
         return _gen(s.model_lite, [{"text": prompt}], "explain_scheme")
     except LLMUnavailable:
         return template
+
+
+def answer_query(user_prompt: str, schemes: list, profile: dict, language: str) -> str:
+    """Generate a thorough (<=500 tokens) solution grounded in matched schemes."""
+    s = get_settings()
+    hi = language.lower().startswith("hi")
+    top = schemes[:3]
+    if not top:
+        return (
+            "कोई सीधी योजना नहीं मिली। कृपया अपना राज्य, श्रेणी और शिक्षा/व्यवसाय विवरण साझा करें।"
+            if hi
+            else "No direct scheme match found. Please share your state, category, and education/occupation details."
+        )
+    lines = []
+    for idx, sc in enumerate(top, 1):
+        docs = ", ".join(sc.required_documents or ["aadhaar"])
+        lines.append(f"{idx}. {sc.name}: {sc.benefit}\n   • दस्तावेज़ / Docs: {docs}\n   • पोर्टल / Portal: {sc.source_url}")
+    fallback = (
+        ("आपके प्रश्न के लिए उपयुक्त योजनाएँ और समाधान (प्रारंभिक अनुमान):\n" if hi else "Recommended schemes & step-by-step solution (preliminary estimate):\n")
+        + "\n".join(lines)
+        + ("\nअगला कदम: दस्तावेज़ ऑडिट में अपने दस्तावेज़ जाँचें और संबंधित योजना पर क्लिक करके आवेदन शुरू करें।" if hi else "\nNext step: Verify your documents in Document Audit, then click View Details -> Apply Now.")
+    )
+    if s.use_mock_llm or not s.gemini_api_key:
+        telemetry.emit("model_routing", model="mock", task="answer_query", mock=True, max_tokens=500)
+        return fallback
+    ctx = "\n".join(f"- {sc.name} | {sc.benefit} | docs={sc.required_documents} | url={sc.source_url}" for sc in top)
+    safe_q = redact_text(user_prompt)[0]
+    prompt = (
+        f"Answer thoroughly in simple {language} (200-350 words, <=500 tokens, preliminary estimate, cite official URLs, "
+        f"list eligibility criteria, required documents, and step-by-step next actions). Question: {safe_q}\nMatched schemes:\n{ctx}"
+    )
+    telemetry.emit("model_routing", model=s.model_lite, task="answer_query", mock=False, max_tokens=500)
+    try:
+        return _gen(s.model_lite, [{"text": prompt}], "answer_query")
+    except LLMUnavailable:
+        return fallback
+
+
+def answer_civic_howto(user_prompt: str, profile: dict, language: str) -> str:
+    """Detailed (<=500 tokens) guidance for certificate creation / document requirements."""
+    s = get_settings()
+    hi = language.lower().startswith("hi")
+    state = (profile or {}).get("state", "your state")
+    fallback = (
+        f"प्रमाणपत्र (जैसे आय / जाति / निवास प्रमाणपत्र) बनवाने की प्रक्रिया ({state}):\n"
+        "1. ऑनलाइन पोर्टल या नज़दीकी CSC / ई-मित्र / जन सेवा केंद्र पर जाएँ (जैसे UP: edistrict.up.gov.in, राजस्थान: emitra.rajasthan.gov.in, महाराष्ट्र: aaplesarkar.mahaonline.gov.in)।\n"
+        "2. आवश्यक दस्तावेज़ तैयार रखें:\n"
+        "   • आधार कार्ड (पहचान व पता)\n"
+        "   • राशन कार्ड / बिजली-पानी बिल / निवास प्रमाण\n"
+        "   • आय प्रमाण के लिए: स्व-घोषणा पत्र, वेतन पर्ची / बैंक पासबुक या पटवारी/तहसीलदार रिपोर्ट\n"
+        "   • पासपोर्ट साइज फोटो और सक्रिय मोबाइल नंबर (OTP के लिए)\n"
+        "3. आवेदन जमा करने के 7-15 कार्यदिवसों में तहसीलदार/SDM द्वारा डिजिटल हस्ताक्षरित प्रमाणपत्र जारी हो जाता है।\n"
+        "4. बन जाने के बाद उसे यहाँ 'दस्तावेज़ ऑडिट' में अपलोड करके जाँचें।"
+        if hi
+        else f"How to get a Certificate (Income / Caste / Domicile) in {state}:\n"
+        "1. Apply online via your State e-District / Citizen Portal (e.g., UP: edistrict.up.gov.in, Rajasthan: emitra.rajasthan.gov.in, Maharashtra: aaplesarkar.mahaonline.gov.in) or visit your nearest CSC / Tehsil centre.\n"
+        "2. Required Documents:\n"
+        "   • Aadhaar Card (identity & address)\n"
+        "   • Address proof (Ration Card / electricity or water bill)\n"
+        "   • For Income Certificate: Self-declaration form, salary slip / bank passbook / employer or Patwari income report\n"
+        "   • Passport-size photo & active mobile number for OTP\n"
+        "3. Processing takes ~7-15 working days; download the digitally signed certificate with QR/barcode.\n"
+        "4. Once issued, upload it in Document Audit to verify name & expiry before applying to schemes."
+    )
+    if s.use_mock_llm or not s.gemini_api_key:
+        telemetry.emit("model_routing", model="mock", task="civic_howto", mock=True, max_tokens=500)
+        return fallback
+    safe_q = redact_text(user_prompt)[0]
+    prompt = (
+        f"Give a clear, detailed step-by-step guide in simple {language} (200-350 words, <=500 tokens) answering: {safe_q}. "
+        f"Include required documents, official Indian state e-District/CSC process for {state}, processing time, and common mistakes to avoid."
+    )
+    telemetry.emit("model_routing", model=s.model_lite, task="civic_howto", mock=False, max_tokens=500)
+    try:
+        return _gen(s.model_lite, [{"text": prompt}], "civic_howto")
+    except LLMUnavailable:
+        return fallback
 
 
 def translate(text: str, language: str) -> str:

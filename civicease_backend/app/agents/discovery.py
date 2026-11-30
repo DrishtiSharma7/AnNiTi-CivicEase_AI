@@ -18,12 +18,12 @@ def card(scheme: Scheme, verdict: dict, language: str) -> dict:
     }
 
 
-def run(db, profile: dict, language: str) -> dict:
+def run(db, profile: dict, language: str, limit: int = 12) -> dict:
     load_skill("eligibility-router")
-    cards = []
+    matches = []
     for s in db.execute(select(Scheme)).scalars():
         v = eligibility.evaluate(s.criteria, profile)
         if v["overall"] != "not_met":  # hide schemes the citizen clearly does not qualify for
-            cards.append((v["overall"], card(s, v, language)))
-    cards.sort(key=lambda x: _RANK[x[0]])
-    return {"schemes": [c for _, c in cards]}
+            matches.append((_RANK[v["overall"]], s, v))
+    matches.sort(key=lambda x: x[0])
+    return {"schemes": [card(s, v, language) for _, s, v in matches[:limit]]}

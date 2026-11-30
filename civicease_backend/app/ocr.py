@@ -5,7 +5,7 @@ import re
 from typing import Optional
 
 AADHAAR_RX = re.compile(r"(?<!\d)(\d{4}[\s-]?\d{4}[\s-]?\d{4})(?!\d)")
-BLUR_THRESHOLD = 40.0   # variance of edge response; tune on your synthetic set
+BLUR_THRESHOLD = 2.0    # sharpness ratio: sharp vs Gaussian-blurred edge variance
 MIN_SIDE = 400
 
 
@@ -16,8 +16,10 @@ def image_quality(data: bytes) -> Optional[str]:
         img = Image.open(io.BytesIO(data)).convert("L")
         if min(img.size) < MIN_SIDE:
             return "blurry"
-        score = ImageStat.Stat(img.filter(ImageFilter.FIND_EDGES)).var[0]
-        return "blurry" if score < BLUR_THRESHOLD else "clear"
+        edge_var = ImageStat.Stat(img.filter(ImageFilter.FIND_EDGES)).var[0]
+        blurred_var = ImageStat.Stat(img.filter(ImageFilter.GaussianBlur(2)).filter(ImageFilter.FIND_EDGES)).var[0]
+        ratio = edge_var / max(blurred_var, 1e-6)
+        return "blurry" if ratio < BLUR_THRESHOLD else "clear"
     except Exception:
         return None
 

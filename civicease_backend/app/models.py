@@ -139,3 +139,17 @@ class UsageCounter(Base):
     user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     day: Mapped[str] = mapped_column(String(10), primary_key=True)
     calls: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class TrainedQA(Base):
+    """Trained & cached prompt-solution pairs (<=400 tokens) stored in DB."""
+    __tablename__ = "trained_qa"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uid)
+    prompt: Mapped[str] = mapped_column(Text)
+    prompt_norm: Mapped[str] = mapped_column(String(300), index=True)
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    solution: Mapped[str] = mapped_column(Text)
+    scheme_ids: Mapped[list] = mapped_column(JSON, default=list)
+    embedding: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    source: Mapped[str] = mapped_column(String(20), default="trained")  # trained | learned
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

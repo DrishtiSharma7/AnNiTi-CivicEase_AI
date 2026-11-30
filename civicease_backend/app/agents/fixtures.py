@@ -8,6 +8,8 @@ def lookup(filename: str):
     t = date.today()
     D = lambda days: (t + timedelta(days=days)).isoformat()
     table = {
+        "asha_aadhaar": {"doc_type": "aadhaar", "fields": {"name": "Asha Sharma", "dob": "1992-05-14", "id_number": "9999 1111 8912"}},
+        "asha_income": {"doc_type": "income_certificate", "fields": {"name": "Asha Sharma", "annual_income": 180000, "valid_until": D(300)}},
         "ramesh_aadhaar": {"doc_type": "aadhaar", "fields": {"name": "Ramesh Kumar", "dob": "1964-04-12", "id_number": "9999 8888 7777"}},
         # name spelled "Ramesh Kr." and certificate expired two months ago
         "ramesh_income": {"doc_type": "income_certificate", "fields": {"name": "Ramesh Kr.", "annual_income": 90000, "valid_until": D(-60)}},

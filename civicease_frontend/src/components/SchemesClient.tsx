@@ -1,19 +1,90 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Sidebar } from '@/components/Sidebar';
 import { AppHeader } from '@/components/AppHeader';
 import { usePersona } from '@/context/PersonaContext';
+import { api, SchemeCard } from '@/lib/api';
 
-export function SchemesClient() {
-  const { activePersona, language, savedSchemes, toggleSaveScheme, showToast } = usePersona();
+function SchemesContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const selectedIdParam = searchParams.get('id');
+  const { activePersona, personaId, isAuthenticated, loginDemoPersona, language, savedSchemes, toggleSaveScheme, showToast } = usePersona();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [levelFilter, setLevelFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [selectedSchemeForModal, setSelectedSchemeForModal] = useState<any | null>(null);
+  const [selectedSchemeForModal, setSelectedSchemeForModal] = useState<SchemeCard | null>(null);
+  const [liveSchemes, setLiveSchemes] = useState<SchemeCard[]>([]);
+  const [creatingAppId, setCreatingAppId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedIdParam) {
+      setSelectedSchemeForModal(null);
+      return;
+    }
+    let active = true;
+    const loadDetail = async () => {
+      try {
+        const detail = isAuthenticated
+          ? await api.checkEligibility(selectedIdParam)
+          : await api.getScheme(selectedIdParam);
+        if (active) setSelectedSchemeForModal(detail);
+      } catch {
+        try {
+          const pub = await api.getScheme(selectedIdParam);
+          if (active) setSelectedSchemeForModal(pub);
+        } catch {
+          // ignore if not found
+        }
+      }
+    };
+    loadDetail();
+    return () => {
+      active = false;
+    };
+  }, [selectedIdParam, isAuthenticated]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        if (isAuthenticated && !searchQuery.trim()) {
+          const disc = await api.discover();
+          if (active) setLiveSchemes(disc.schemes || []);
+        } else {
+          const res = await api.listSchemes(searchQuery.trim() ? { q: searchQuery.trim() } : undefined);
+          if (active) setLiveSchemes(res.results || []);
+        }
+      } catch {
+        // Fallback silently if backend is offline or profile incomplete
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, personaId, searchQuery]);
+
+  const handleStartApplication = async (schemeId: string) => {
+    setCreatingAppId(schemeId);
+    try {
+      if (!isAuthenticated) {
+        await loginDemoPersona(personaId);
+      }
+      await api.createApplication(schemeId);
+      showToast('Application created! Opening Readiness & Five Human Gates...');
+      router.push('/applications');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not create application.');
+    } finally {
+      setCreatingAppId(null);
+    }
+  };
 
   const categories = [
     { id: 'all', label: 'All Schemes', count: 42 },
@@ -52,10 +123,12 @@ export function SchemesClient() {
                 <span className="font-mono text-[#74777e] text-xs">DB v4.8 • Direct Benefit Transfer</span>
               </div>
               <h1 className="font-heading text-2xl sm:text-3xl text-[#001632] font-bold tracking-tight">
-                Discover Benefits Made for You
+                {language === 'hi' ? 'आपके लिए उपयुक्त सरकारी योजनाएँ खोजें' : 'Discover Benefits Made for You'}
               </h1>
               <p className="text-sm text-[#44474e] max-w-3xl mt-0.5">
-                Search and explore 450+ verified Central & State government schemes tailored to your profile ({activePersona.name}, {activePersona.domicile}).
+                {language === 'hi'
+                  ? `आपकी प्रोफ़ाइल (${activePersona.nameHi}, ${activePersona.domicile}) के अनुसार सत्यापित केंद्रीय और राज्य योजनाएँ।`
+                  : `Search and explore 450+ verified Central & State government schemes tailored to your profile (${activePersona.name}, ${activePersona.domicile}).`}
               </p>
             </div>
 
@@ -240,7 +313,170 @@ export function SchemesClient() {
             </div>
           </div>
 
+          {/* Selected Scheme Full Detail Panel */}
+          {selectedSchemeForModal && (
+            <div className="bg-white rounded-2xl border-2 border-[#0D9488] p-5 sm:p-6 shadow-lg space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#86f2e4]/40 text-[#006f66] text-[10px] font-bold uppercase">
+                      {selectedSchemeForModal.pack || 'Official Scheme'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#eff4ff] text-[#001632] text-[10px] font-mono font-bold">
+                      {selectedSchemeForModal.verification_status}
+                    </span>
+                    {selectedSchemeForModal.overall && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold uppercase">
+                        {selectedSchemeForModal.overall}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="font-heading text-xl font-bold text-[#001632]">
+                    {selectedSchemeForModal.name}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedSchemeForModal(null);
+                    router.replace('/schemes');
+                  }}
+                  className="px-3 py-1 rounded-lg bg-[#eff4ff] text-[#001632] text-xs font-bold self-start"
+                >
+                  ✕ Close
+                </button>
+              </div>
+
+              <p className="text-sm text-[#44474e] leading-relaxed">{selectedSchemeForModal.benefit}</p>
+              {selectedSchemeForModal.explanation && (
+                <p className="text-xs text-[#006f66] bg-[#eff4ff] p-3 rounded-xl">{selectedSchemeForModal.explanation}</p>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="p-3.5 rounded-xl bg-[#f8f9ff] border border-[#dce9ff] space-y-1.5">
+                  <div className="font-bold text-[#001632] uppercase text-[10px]">Official Source & Deadline</div>
+                  <div>
+                    Portal:{' '}
+                    <a
+                      href={selectedSchemeForModal.source_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[#0D9488] font-mono underline break-all"
+                    >
+                      {selectedSchemeForModal.source_url}
+                    </a>
+                  </div>
+                  <div>Deadline: {selectedSchemeForModal.deadline || 'Open year-round'}</div>
+                  <div>State: {selectedSchemeForModal.state || 'ALL'}</div>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#f8f9ff] border border-[#dce9ff] space-y-1.5">
+                  <div className="font-bold text-[#001632] uppercase text-[10px]">Required Documents</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedSchemeForModal.required_documents || ['aadhaar']).map((doc) => (
+                      <span key={doc} className="px-2 py-0.5 rounded bg-white border border-[#dce9ff] font-mono text-[11px]">
+                        {doc}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {selectedSchemeForModal.criteria && selectedSchemeForModal.criteria.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="font-bold text-[#001632] uppercase text-[10px]">Deterministic Eligibility Criteria</div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedSchemeForModal.criteria.map((c) => (
+                      <span
+                        key={c.id}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                          c.status === 'met'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                            : c.status === 'not_met'
+                            ? 'bg-red-50 border-red-200 text-red-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                        }`}
+                      >
+                        {c.label} ({c.status})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#dce9ff]">
+                <button
+                  type="button"
+                  onClick={() => handleStartApplication(selectedSchemeForModal.scheme_id || selectedSchemeForModal.id || '')}
+                  className="px-4 py-2 rounded-xl bg-[#001632] text-white text-xs font-bold hover:opacity-90"
+                >
+                  Apply Now (Start Application) →
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Schemes Data Grid Header */}
+          {liveSchemes.length > 0 && (
+            <div className="bg-white rounded-2xl border border-[#dce9ff] p-4 sm:p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[#0D9488]">verified</span>
+                  <h2 className="text-sm font-bold text-[#001632]">
+                    Live Backend Scheme Matches ({liveSchemes.length})
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full bg-[#eff4ff] text-[#006f66] text-[10px] font-mono font-bold">
+                    Deterministic Rules + Official Sources
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {liveSchemes.map((sc) => {
+                  const sid = sc.scheme_id || sc.id || sc.name;
+                  return (
+                    <div key={sid} className="p-4 rounded-xl bg-[#f8f9ff] border border-[#dce9ff] flex flex-col justify-between gap-3">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-bold text-sm text-[#001632]">{sc.name}</h3>
+                          <span className="px-2 py-0.5 rounded-full bg-white border border-[#dce9ff] text-[10px] font-bold text-[#0D9488] uppercase">
+                            {sc.overall || (sc.match_score ? `Match ${Math.round(sc.match_score * 100)}%` : 'Catalog')}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#44474e] mt-1">{sc.benefit}</p>
+                        {sc.explanation && <p className="text-[11px] text-[#006f66] mt-1">{sc.explanation}</p>}
+                        <div className="text-[10px] font-mono text-[#74777e] mt-1.5">
+                          Source: {sc.source_url} · {sc.verification_status}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-[#dce9ff]">
+                        <span className="text-[10px] text-[#74777e]">
+                          {sc.deadline ? `Deadline: ${sc.deadline}` : 'Open year-round'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSchemeForModal(sc)}
+                            className="px-3 py-1.5 rounded-lg bg-white border border-[#dce9ff] text-[#001632] text-xs font-bold hover:bg-[#eff4ff]"
+                          >
+                            View Details
+                          </button>
+                          <button
+                            type="button"
+                            disabled={creatingAppId === sid}
+                            onClick={() => handleStartApplication(sid)}
+                            className="px-3 py-1.5 rounded-lg bg-[#001632] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50"
+                          >
+                            {creatingAppId === sid ? 'Creating...' : 'Apply Now →'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-[#001632]">Recommended Schemes</span>
@@ -790,5 +1026,13 @@ export function SchemesClient() {
         </main>
       </div>
     </div>
+  );
+}
+
+export function SchemesClient() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#f8f9ff]" />}>
+      <SchemesContent />
+    </Suspense>
   );
 }

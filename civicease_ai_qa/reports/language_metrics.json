@@ -1,9 +1,9 @@
 {
   "cases": 36,
-  "language_parse_accuracy": 1.0,
+  "language_parse_accuracy": 0.9722222222222222,
   "wrong_values": 0,
   "by_language": {
-    "en": 1.0,
+    "en": 0.9444444444444444,
     "hi": 1.0
   }
 }

@@ -17,7 +17,7 @@ from app.errors import ApiError
 from app.pii import redact_text
 from app.routers import (admin, applications, auth, consent_profile, dashboard, documents, schemes_agents, system,
                          voice)
-from app.seed import SCHEMES
+from app.seed import SCHEMES, TRAINED_QA_PAIRS, build_scholarship_qa_entries
 
 log = logging.getLogger("civicease")
 
@@ -30,14 +30,20 @@ class RedactingFilter(logging.Filter):
 
 
 def _seed(db):
+    from app import doc_knowledge, qa_store
     from app.models import Scheme
     for s in SCHEMES:
-        if not db.get(Scheme, s["id"]):
+        existing = db.get(Scheme, s["id"])
+        if not existing:
             db.add(Scheme(**s))
+        else:
+            existing.name, existing.benefit, existing.criteria = s["name"], s["benefit"], s["criteria"]
     db.commit()
     for sch in db.execute(select(Scheme)).scalars():
         if not sch.embedding:
             retrieval.index_scheme(db, sch)  # RAG store
+    for qa in TRAINED_QA_PAIRS + doc_knowledge.build_trained_qa_entries() + build_scholarship_qa_entries():
+        qa_store.save_trained_qa(db, qa["prompt"], qa["solution"], qa["scheme_ids"], qa["language"], source="trained")
     db.commit()
 
 

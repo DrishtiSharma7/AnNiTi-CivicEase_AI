@@ -7,7 +7,7 @@ import { usePersona } from '@/context/PersonaContext';
 
 export function LoginClient() {
   const router = useRouter();
-  const { activePersona, setPersona, language, toggleLanguage, showToast } = usePersona();
+  const { activePersona, setPersona, loginDemoPersona, language, toggleLanguage, showToast } = usePersona();
 
   const [activeTab, setActiveTab] = useState<'otp' | 'password' | 'passkey'>('otp');
   const [credential, setCredential] = useState('');
@@ -67,13 +67,13 @@ export function LoginClient() {
     }
   };
 
-  const handleLogin = (e?: React.FormEvent) => {
+  const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setIsVerifying(true);
-    showToast('Decrypting on-device Sovereign Enclave...');
-    setTimeout(() => {
-      router.push('/dashboard');
-    }, 1000);
+    showToast('Connecting to Sovereign Vault & FastAPI backend...');
+    await loginDemoPersona(activePersona.id);
+    setIsVerifying(false);
+    router.push('/dashboard');
   };
 
   const handleResend = () => {
